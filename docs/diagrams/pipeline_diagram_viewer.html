@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LittleLife ML Pipeline & Architecture Roadmap</title>
+    <style>
+        :root {
+            --bg-primary: #0f172a;
+            --bg-secondary: #1e293b;
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --accent-blue: #38bdf8;
+            --accent-green: #4ade80;
+            --accent-rose: #fb7185;
+            --border-color: #334155;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        header {
+            background-color: var(--bg-secondary);
+            border-bottom: 1px solid var(--border-color);
+            padding: 1.25rem 2rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 1rem;
+        }
+
+        .header-title h1 {
+            font-size: 1.35rem;
+            font-weight: 700;
+            color: #ffffff;
+            letter-spacing: -0.02em;
+        }
+
+        .header-title p {
+            font-size: 0.85rem;
+            color: var(--text-secondary);
+            margin-top: 0.25rem;
+        }
+
+        .controls {
+            display: flex;
+            gap: 0.75rem;
+        }
+
+        .btn {
+            background-color: #334155;
+            color: #ffffff;
+            border: 1px solid #475569;
+            padding: 0.5rem 1rem;
+            border-radius: 0.375rem;
+            font-size: 0.85rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+        }
+
+        .btn:hover {
+            background-color: #475569;
+            border-color: #64748b;
+        }
+
+        .btn-primary {
+            background-color: #0284c7;
+            border-color: #0369a1;
+        }
+
+        .btn-primary:hover {
+            background-color: #0369a1;
+        }
+
+        main {
+            flex: 1;
+            padding: 2rem;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            overflow-x: auto;
+        }
+
+        .diagram-container {
+            background-color: #ffffff;
+            border-radius: 0.75rem;
+            padding: 2.5rem;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
+            max-width: 1400px;
+            width: 100%;
+            overflow-x: auto;
+            border: 1px solid var(--border-color);
+        }
+
+        .mermaid {
+            display: flex;
+            justify-content: center;
+        }
+
+        footer {
+            background-color: var(--bg-secondary);
+            border-top: 1px solid var(--border-color);
+            padding: 1rem 2rem;
+            font-size: 0.8rem;
+            color: var(--text-secondary);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 0.5rem;
+        }
+
+        .badge-container {
+            display: flex;
+            gap: 1rem;
+            align-items: center;
+        }
+
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.35rem;
+            font-size: 0.75rem;
+            padding: 0.2rem 0.5rem;
+            border-radius: 0.25rem;
+        }
+
+        .badge-baseline {
+            background-color: rgba(244, 63, 94, 0.15);
+            color: #fb7185;
+            border: 1px solid rgba(244, 63, 94, 0.3);
+        }
+
+        .badge-production {
+            background-color: rgba(34, 197, 94, 0.15);
+            color: #4ade80;
+            border: 1px solid rgba(34, 197, 94, 0.3);
+        }
+
+        .code-modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.75);
+            z-index: 100;
+            justify-content: center;
+            align-items: center;
+            padding: 2rem;
+        }
+
+        .modal-content {
+            background-color: var(--bg-secondary);
+            border: 1px solid var(--border-color);
+            border-radius: 0.5rem;
+            max-width: 900px;
+            width: 100%;
+            max-height: 85vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .modal-header {
+            padding: 1rem 1.5rem;
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .modal-body {
+            padding: 1.5rem;
+            overflow-y: auto;
+            flex: 1;
+        }
+
+        pre {
+            background-color: #090d16;
+            color: #e2e8f0;
+            padding: 1rem;
+            border-radius: 0.375rem;
+            font-family: Consolas, Monaco, "Courier New", monospace;
+            font-size: 0.85rem;
+            line-height: 1.5;
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+    </style>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+</head>
+<body>
+    <header>
+        <div class="header-title">
+            <h1>LittleLife ML Flood Forecasting Pipeline</h1>
+            <p>End-to-End Spatiotemporal Architecture & Dual Model Evaluation (ResNet-18 vs. ResNet-34)</p>
+        </div>
+        <div class="controls">
+            <button class="btn" onclick="openModal()">View Mermaid Source</button>
+            <button class="btn btn-primary" onclick="copyMermaidCode()">Copy Mermaid Code</button>
+        </div>
+    </header>
+
+    <main>
+        <div class="diagram-container">
+            <div class="mermaid" id="diagram">
+flowchart TD
+    %% -------------------------------------------------------------
+    %% STYLING DEFINITIONS
+    %% -------------------------------------------------------------
+    classDef acquisition fill:#eff6ff,stroke:#3b82f6,stroke-width:1.5px,color:#1e3a8a;
+    classDef preprocessing fill:#f0fdf4,stroke:#22c55e,stroke-width:1.5px,color:#14532d;
+    classDef migration fill:#faf5ff,stroke:#a855f7,stroke-width:1.5px,color:#581c87;
+    classDef decision fill:#fef3c7,stroke:#f59e0b,stroke-width:2px,color:#78350f;
+    classDef baseline fill:#fff1f2,stroke:#f43f5e,stroke-width:2px,color:#881337;
+    classDef production fill:#ecfdf5,stroke:#10b981,stroke-width:2px,color:#064e3b;
+    classDef deployed fill:#0284c7,stroke:#0369a1,stroke-width:2px,color:#ffffff;
+    classDef archived fill:#64748b,stroke:#475569,stroke-width:1.5px,color:#ffffff;
+
+    %% -------------------------------------------------------------
+    %% SECTION 1: DATA ACQUISITION (GEE)
+    %% -------------------------------------------------------------
+    subgraph S1["1. Planetary Data Acquisition (Google Earth Engine)"]
+        A1["Sentinel-1 C-SAR (VV & VH Microwave Radar)"] --> B1["Weekly Multi-Band Composite (11 Bands)"]
+        A2["CHIRPS Daily Precipitation (~5.5km Resolution)"] --> B1
+        A3["NASA SRTM DEM (Elevation & Topographic Slope)"] --> B1
+        A4["ESA WorldCover (10m Land Cover Classification)"] --> B1
+        A5["JRC Surface Water (>=80% Permanent Water Mask)"] --> B1
+    end
+
+    %% -------------------------------------------------------------
+    %% SECTION 2: PREPROCESSING & PATCHING (COLAB CPU)
+    %% -------------------------------------------------------------
+    subgraph S2["2. Preprocessing & Sharding (Colab CPU Streaming)"]
+        B1 --> C1["Territorial Clipping (>=90% Inside Pakistan)"]
+        C1 --> C2["Patch Extraction (128x128 Pixels @ 500m Scale)"]
+        C2 --> C3["Pass 1: Streaming Z-Score (Training Years Only)"]
+        C3 --> C4["Pass 2: 4-Week Sliding Window (T=4 Sequence)"]
+        C4 --> C5["Compressed Shard Generation (shard_XXXXX.npz)"]
+    end
+
+    %% -------------------------------------------------------------
+    %% SECTION 3: CLOUD MIGRATION (KAGGLE API)
+    %% -------------------------------------------------------------
+    subgraph S3["3. Cloud Migration & Dataset Staging (Kaggle API)"]
+        C5 --> D1["Chunked Resumable Upload (60 Shards / Batch)"]
+        D1 --> D2["Kaggle Multi-Dataset Storage (/kaggle/input)"]
+    end
+
+    %% -------------------------------------------------------------
+    %% SECTION 4: DEEP MODEL TRAINING (2x NVIDIA TESLA T4)
+    %% -------------------------------------------------------------
+    subgraph S4["4. Deep Model Training (2x NVIDIA T4 GPUs via DataParallel)"]
+        D2 --> E1["Worker-Partitioned IterableDataset (No Duplication)"]
+        E1 --> E2{"Model Architecture Comparison"}
+
+        %% Branch A: ResNet-18 Baseline
+        E2 -->|"Baseline V1 Setup"| F1["ResNet-18 + ConvLSTM (7 Input Bands)"]
+        F1 --> F1_Details["Backbone: ResNet-18 (11.7M Params)<br/>Includes: Coarse ~9km SMAP Soil Moisture<br/>ConvLSTM Hidden: 128 Channels<br/>Loss: Weighted BCE(pos_weight=9) + Dice"]
+
+        %% Branch B: ResNet-34 Production
+        E2 -->|"Final Production Setup"| F2["ResNet-34 + ConvLSTM (6 Clean Bands)"]
+        F2 --> F2_Details["Backbone: ResNet-34 (21.8M Params)<br/>Upgrades: Clean 6 Bands (No SMAP, CHIRPS 5.5km)<br/>ConvLSTM Hidden: 256 Channels<br/>Loss: Pure Dice Loss Only (No BCE Weights)"]
+    end
+
+    %% -------------------------------------------------------------
+    %% SECTION 5: EVALUATION, TESTING & DEPLOYMENT
+    %% -------------------------------------------------------------
+    subgraph S5["5. Evaluation, Blind Testing & Operational Deployment"]
+        %% ResNet-18 Evaluation Path
+        F1_Details --> G1["ResNet-18 Benchmark Evaluation"]
+        G1 --> G1_Metrics["Holdout Test Performance:<br/>• Precision: 51.80%<br/>• Recall: 74.20%<br/>• IoU: 44.90%"]
+        G1_Metrics --> G1_Diag["Failure Mode Diagnostic:<br/>1. Coarse 9km SMAP created blocky square artifacts<br/>2. pos_weight=9 + Dice double-corrected imbalance<br/>Result: 'Whole Pakistan turns red' false alarms"]
+        G1_Diag --> G1_Status["Baseline Evaluation Completed<br/>(Superseded by ResNet-34)"]
+
+        %% ResNet-34 Production Path
+        F2_Details --> G2["Blind Holdout Testing (2022 Mega-Flood)"]
+        G2 --> G2_Metrics["Holdout Test Performance:<br/>• Precision: 67.36% (+15.56%)<br/>• Recall: 83.65% (+9.45%)<br/>• IoU: 63.84% (+18.94%)"]
+        G2_Metrics --> G2_Verify["Empirical Verification:<br/>1. Crisp spatial alignment hugging river contours<br/>2. Pure Dice loss eliminated map-wide over-prediction<br/>Result: Robust 1-week-ahead flood forecasting"]
+        G2_Verify --> G2_Prod["Automated Production Pipeline (trigger.py)"]
+        G2_Prod --> G2_Inf["Inference & GeoJSON Polygonization (predict.py)"]
+        G2_Inf --> G2_Upload["Batched Ingestion to LittleLife API (upload.py)"]
+    end
+
+    %% -------------------------------------------------------------
+    %% APPLY CLASSES
+    %% -------------------------------------------------------------
+    class A1,A2,A3,A4,A5,B1 acquisition;
+    class C1,C2,C3,C4,C5 preprocessing;
+    class D1,D2 migration;
+    class E2 decision;
+    class F1,F1_Details,G1,G1_Metrics,G1_Diag baseline;
+    class G1_Status archived;
+    class F2,F2_Details,G2,G2_Metrics,G2_Verify,G2_Prod,G2_Inf production;
+    class G2_Upload deployed;
+            </div>
+        </div>
+    </main>
+
+    <footer>
+        <div class="badge-container">
+            <span class="badge badge-baseline">● ResNet-18 Baseline Diagnostic Path</span>
+            <span class="badge badge-production">● ResNet-34 Production Winning Path</span>
+        </div>
+        <span>LittleLife ML Module — Spatiotemporal Disaster Forecasting</span>
+    </footer>
+
+    <div class="code-modal" id="codeModal" onclick="closeModal(event)">
+        <div class="modal-content" onclick="event.stopPropagation()">
+            <div class="modal-header">
+                <h3>Mermaid Flowchart Syntax</h3>
+                <button class="btn" onclick="closeModal()">Close</button>
+            </div>
+            <div class="modal-body">
+                <pre id="rawCode"></pre>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        mermaid.initialize({
+            startOnLoad: true,
+            theme: 'default',
+            flowchart: {
+                useMaxWidth: false,
+                htmlLabels: true,
+                curve: 'basis'
+            }
+        });
+
+        const rawMermaid = document.getElementById('diagram').innerText.trim();
+        document.getElementById('rawCode').innerText = rawMermaid;
+
+        function openModal() {
+            document.getElementById('codeModal').style.display = 'flex';
+        }
+
+        function closeModal() {
+            document.getElementById('codeModal').style.display = 'none';
+        }
+
+        function copyMermaidCode() {
+            navigator.clipboard.writeText(rawMermaid).then(() => {
+                alert('Mermaid diagram code copied to clipboard!');
+            }).catch(err => {
+                console.error('Could not copy code:', err);
+            });
+        }
+    </script>
+</body>
+</html>
+

@@ -1,0 +1,100 @@
+flowchart TD
+    %% ============================================================
+    %% LittleLife AGENTIC pipeline - 8-agent swarm
+    %% Supervisor dispatches agents -> shared PostGIS + Go API ->
+    %% alerts, routes, aid and escalation -> citizens
+    %% Voice telephony is handled by OpenAI (no Twilio here).
+    %% ============================================================
+
+    classDef go fill:#ecfdf5,stroke:#10b981,stroke-width:2px,color:#064e3b;
+    classDef orc fill:#fef3c7,stroke:#f59e0b,stroke-width:2px,color:#78350f;
+    classDef db fill:#faf5ff,stroke:#a855f7,stroke-width:1.5px,color:#581c87;
+    classDef citizen fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px,color:#0c4a6e;
+    classDef ai fill:#eef2ff,stroke:#6366f1,stroke-width:1.5px,color:#312e81;
+    classDef note fill:#fff1f2,stroke:#f43f5e,stroke-width:2px,color:#881337;
+
+    subgraph AIEXT["External AI providers"]
+        OAI["OpenAI Realtime<br/>speech-to-speech voice"]
+        LLM["LLM function calling<br/>Gemini / OpenAI"]
+    end
+
+    subgraph DB["Shared PostGIS - written by Go"]
+        Z[("hazard_zones + flood_predictions<br/>fresh high AI zones")]
+        R[("incident_reports<br/>verified/in_progress, last 24 h")]
+        SH[("shelters<br/>open + capacity")]
+        AID[("aid_requests")]
+        AL[("alerts + alert_deliveries")]
+        ESCDB[("escalations")]
+    end
+
+    subgraph ORC["littlelife-agenticOrchestrator - 8-agent swarm"]
+        SUP["Agent 1 - Supervisor<br/>60 s cycle, Redis lock, decision run"]
+        SURV["Agent 2 - Hazard Surveillance<br/>0.6 AI + 0.4 reports, state machine"]
+        ALERT["Agent 3 - Alerting<br/>geofenced escalate / stand_down"]
+        VOICE["Agent 4 - Voice Telephony<br/>OpenAI outbound IVR"]
+        CHAT["Agent 5 - Citizen Chatbot<br/>multilingual, spatial tools"]
+        AIDP["Agent 6 - Aid Queue Prioritizer<br/>severity, density, proximity, wait"]
+        NAV["Agent 7 - Evacuation & Barrier Navigation<br/>safe routes + barrier guidance"]
+        ESC["Agent 8 - NGO & Authority Escalation<br/>zone x NGO territory -> ticket"]
+
+        SUP --> SURV
+        SUP --> VOICE
+        SUP --> AIDP
+        SUP --> ESC
+        SURV --> ALERT
+    end
+
+    subgraph GO["littlelifego - Go API + PostGIS"]
+        SIG["POST /internal/orchestrator/region-signals<br/>orchestrator key"]
+        AREA["escalate -> area warning to people<br/>inside high-risk polygons + staff notice"]
+        SD["stand_down -> staff notice only, never auto-close"]
+        GOESC["Go raises formal escalation<br/>to NGO / platform admin"]
+        OUT[("alerts / deliveries / outbox")]
+        RELIEF["Go relief + navigation module"]
+        SIG --> AREA --> OUT
+        SIG --> SD
+        SIG --> GOESC --> ESCDB
+    end
+
+    %% ---- surveillance inputs -> signal -> Go -> citizens ----
+    Z -->|"fresh high zones"| SURV
+    R --> SURV
+    SH -.->|"monitoring / strain"| SURV
+    ALERT -->|"escalate / stand_down"| SIG
+    OUT --> CIT["Citizens<br/>web / mobile / SMS / push / voice"]
+
+    %% ---- escalation agent -> Go formal escalation ----
+    SURV -->|"active high zones"| ESC
+    ESC -->|"open escalation"| GOESC
+
+    %% ---- voice telephony (OpenAI) ----
+    AL -->|"critical, unacked 15 min"| VOICE
+    VOICE -->|"call + status (safe / need_help)"| AL
+    VOICE -->|"need_help -> aid ticket"| AID
+    VOICE -.-> OAI
+
+    %% ---- citizen chatbot ----
+    CIT <-->|"chat sessions"| CHAT
+    CHAT -.-> Z
+    CHAT -.-> SH
+    CHAT -->|"emergency aid ticket"| AID
+    CHAT -.-> LLM
+
+    %% ---- aid prioritizer -> Go relief ----
+    AID --> AIDP
+    AIDP -->|"ranked queue"| RELIEF
+
+    %% ---- evacuation & barrier navigation ----
+    Z --> NAV
+    SH --> NAV
+    NAV -->|"routes + barriers"| CIT
+
+    NOTE["Orchestrator never writes the citizen alert: it signals Go,<br/>and Go owns delivery, audit and the formal escalation.<br/>Severity is always warning; critical is a human decision."]
+    ALERT -.-> NOTE
+
+    class SUP,SURV,ALERT,VOICE,CHAT,AIDP,NAV,ESC orc;
+    class SIG,AREA,SD,GOESC,OUT,RELIEF go;
+    class Z,R,SH,AID,AL,ESCDB db;
+    class CIT citizen;
+    class OAI,LLM ai;
+    class NOTE note;

@@ -1,0 +1,56 @@
+flowchart TD
+    %% ============================================================
+    %% LittleLife autonomous flood pipeline with agentic orchestrator
+    %% ML -> Go -> shared PostGIS -> orchestrator -> Go -> citizens
+    %% ============================================================
+
+    classDef ml fill:#eff6ff,stroke:#3b82f6,stroke-width:1.5px,color:#1e3a8a;
+    classDef go fill:#ecfdf5,stroke:#10b981,stroke-width:2px,color:#064e3b;
+    classDef orc fill:#fef3c7,stroke:#f59e0b,stroke-width:2px,color:#78350f;
+    classDef db fill:#faf5ff,stroke:#a855f7,stroke-width:1.5px,color:#581c87;
+    classDef citizen fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px,color:#0c4a6e;
+
+    subgraph ML["littlelife-ml"]
+        T["trigger.py<br/>Sentinel-1 poll"]
+        P["preprocess.py<br/>4 weeks -> normalized tensors"]
+        I["predict.py<br/>model -> masks + polygons"]
+        U["upload.py<br/>clean + batch"]
+        T --> P --> I --> U
+    end
+
+    subgraph GO["littlelifego - Go API + PostGIS"]
+        ING["POST /api/v1/internal/flood-predictions<br/>ML service key"]
+        FDB[("flood_predictions<br/>hazard_zones")]
+        IMM["Immediate fusion<br/>raiseFloodAlerts / EvaluateRegion"]
+        SIG["POST /api/v1/internal/orchestrator/region-signals<br/>orchestrator key"]
+        AREA["Area alert<br/>staff notice<br/>formal escalation"]
+        OUT[("alerts / alert_deliveries / outbox")]
+        ING --> FDB
+        FDB --> IMM --> OUT
+        SIG --> AREA --> OUT
+    end
+
+    subgraph ORC["littlelife-agenticOrchestrator"]
+        SUP["Supervisor every 60 s<br/>Redis lock + decision run"]
+        SURV["Surveillance<br/>0.6 AI + 0.4 reports<br/>state machine"]
+        HAND["Signal handoff<br/>idempotency + retry"]
+        SUP --> SURV --> HAND
+    end
+
+    REP[("incident_reports<br/>verified/in_progress<br/>last 24 h")] --> SURV
+    SH[("shelters<br/>open + capacity")] -.-> SURV
+    U -->|"201 + ingested/skipped"| ING
+    FDB -->|"fresh high zones<br/>valid_from <= now < valid_until"| SURV
+    HAND -->|"escalate / stand_down"| SIG
+    OUT --> CIT["Web / Mobile / SMS / Push / Voice"]
+
+    CHAT["Chat + voice + admin telemetry"] -.-> FDB
+    CHAT -.-> REP
+    CHAT -.-> AID[("aid_requests")]
+    ADM["Admin trigger<br/>/api/v1/admin/orchestrator/trigger"] --> SUP
+
+    class T,P,I,U ml;
+    class ING,FDB,IMM,SIG,AREA,OUT go;
+    class SUP,SURV,HAND,CHAT orc;
+    class REP,SH,AID db;
+    class CIT,ADM citizen;
