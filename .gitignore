@@ -1,0 +1,64 @@
+# Python & Bytecode
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Jupyter Notebooks
+.ipynb_checkpoints
+*/.ipynb_checkpoints/*
+
+# Secrets & Credentials (CRITICAL: Never commit API keys!)
+kaggle.json
+*.key
+*.pem
+.env
+.env.*
+service-account*.json
+
+# Data & Intermediate Processing Files
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+temp_raw_tiffs/
+temp_processed/
+*.npz
+*.tif
+*.tiff
+*.log
+
+# Large Checkpoints (Tracked with Git LFS instead)
+# models/*.pkl
+# models/*.pth
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
