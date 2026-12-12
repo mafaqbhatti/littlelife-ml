@@ -1,0 +1,43 @@
+flowchart TD
+    %% ============================================================
+    %% LittleLife AUTONOMOUS pipeline
+    %% ML forecast -> Go ingestion -> immediate fusion alert -> citizens
+    %% This path needs no orchestrator; it runs seconds after upload.
+    %% ============================================================
+
+    classDef ml fill:#eff6ff,stroke:#3b82f6,stroke-width:1.5px,color:#1e3a8a;
+    classDef go fill:#ecfdf5,stroke:#10b981,stroke-width:2px,color:#064e3b;
+    classDef db fill:#faf5ff,stroke:#a855f7,stroke-width:1.5px,color:#581c87;
+    classDef citizen fill:#f0f9ff,stroke:#0284c7,stroke-width:1.5px,color:#0c4a6e;
+    classDef note fill:#fef3c7,stroke:#f59e0b,stroke-width:2px,color:#78350f;
+
+    subgraph ML["littlelife-ml - forecast producer"]
+        T["trigger.py<br/>poll Sentinel-1 via GEE"]
+        P["preprocess.py<br/>4 weeks -> 128x128 tensors"]
+        I["predict.py<br/>ResNet-34 + ConvLSTM + U-Net<br/>masks -> polygons"]
+        U["upload.py<br/>clean, dedupe, batch 500 / ~5 MB"]
+        T --> P --> I --> U
+    end
+
+    subgraph GO["littlelifego - Go API + PostGIS"]
+        ING["POST /api/v1/internal/flood-predictions<br/>X-Internal-Service-Key: ML key"]
+        STORE[("flood_predictions + hazard_zones<br/>risk_level computed by Go<br/>newer run supersedes older AI zones")]
+        IMM["Immediate fusion<br/>raiseFloodAlerts / EvaluateRegion"]
+        SWEEP["Fusion sweep every 10 min<br/>upgrade-only"]
+        OUT[("alerts / alert_deliveries / outbox")]
+        ING --> STORE
+        STORE --> IMM
+        IMM --> OUT
+        SWEEP -.->|"upgrade an in-force alert"| OUT
+    end
+
+    U -->|"batch -> 201 ingested/skipped"| ING
+    OUT --> CIT["Citizens<br/>Web / Mobile / SMS / Push / Voice"]
+
+    NOTE["Works even if the orchestrator is down.<br/>Forecast-only -> forecast warning.<br/>Forecast + ground evidence agree -> one fused warning.<br/>Severity is always warning, never critical."]
+    IMM -.-> NOTE
+
+    class T,P,I,U ml;
+    class ING,STORE,IMM,SWEEP,OUT go;
+    class CIT citizen;
+    class NOTE note;

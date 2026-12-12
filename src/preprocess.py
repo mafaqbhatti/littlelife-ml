@@ -33,19 +33,29 @@ Saved to temp_processed/inference_data.npz:
   features: (N, 4, 6, 128, 128)  float32  T=4 timesteps, C=6 feature bands
 """
 
+from __future__ import annotations
+
 import os, sys, json, gc
-import ee
 import numpy as np
 import rasterio
-import geemap
 from datetime import datetime, timedelta
 
-# ── Earth Engine ──────────────────────────────────────────────────────────────
-try:
-    ee.Initialize(project='fyp-flood-model')
-except Exception as e:
-    print(f"EE init failed: {e}")
-    raise
+# Local-only mode: use cached week_0..week_3.tif and do not touch Earth Engine.
+# Usage: python preprocess.py 2026-09-02 --local
+LOCAL_MODE = (
+    "--local" in sys.argv
+    or os.environ.get("LITTLELIFE_LOCAL_RAW", "").strip().lower() in {"1", "true", "yes"}
+)
+
+if not LOCAL_MODE:
+    import ee
+    import geemap
+    # ── Earth Engine ──────────────────────────────────────────────────────────
+    try:
+        ee.Initialize(project='fyp-flood-model')
+    except Exception as e:
+        print(f"EE init failed: {e}")
+        raise
 
 # ── Paths & Config ────────────────────────────────────────────────────────────
 try:
@@ -81,23 +91,24 @@ QA_BANDS         = ["QA_SAR", "QA_Rain", "QA_Label"]
 COUNTRY_MASK_BAND = "QA_InPakistan"
 
 # ── GEE region ────────────────────────────────────────────────────────────────
-PAKISTAN_GEOM = (ee.FeatureCollection('USDOS/LSIB_SIMPLE/2017')
-                 .filter(ee.Filter.eq('country_na', 'Pakistan'))
-                 .geometry()
-                 .simplify(maxError=1000))
-EXPORT_REGION = PAKISTAN_GEOM.bounds()
+if not LOCAL_MODE:
+    PAKISTAN_GEOM = (ee.FeatureCollection('USDOS/LSIB_SIMPLE/2017')
+                     .filter(ee.Filter.eq('country_na', 'Pakistan'))
+                     .geometry()
+                     .simplify(maxError=1000))
+    EXPORT_REGION = PAKISTAN_GEOM.bounds()
 
-# ── Static layers (computed once — same as JS) ────────────────────────────────
-srtm         = ee.Image('USGS/SRTMGL1_003').select('elevation')
-elevNorm     = srtm.divide(8611).clamp(0, 1).rename('Elevation').unmask(0)
-slopeRaw     = ee.Terrain.slope(srtm)
-slopeNorm    = slopeRaw.divide(60).clamp(0, 1).rename('Slope').unmask(0)
-landCoverNorm = (ee.ImageCollection('ESA/WorldCover/v200')
-                 .filterBounds(EXPORT_REGION).first().select('Map')
-                 .subtract(10).divide(90).clamp(0, 1).rename('LandCover').unmask(0))
-jrcOccurrence = ee.Image('JRC/GSW1_4/GlobalSurfaceWater').select('occurrence')
-permWaterMask = jrcOccurrence.gte(80).unmask(0)
-countryMask   = ee.Image.constant(1).clip(PAKISTAN_GEOM).unmask(0).rename('QA_InPakistan')
+    # ── Static layers (computed once — same as JS) ────────────────────────────
+    srtm         = ee.Image('USGS/SRTMGL1_003').select('elevation')
+    elevNorm     = srtm.divide(8611).clamp(0, 1).rename('Elevation').unmask(0)
+    slopeRaw     = ee.Terrain.slope(srtm)
+    slopeNorm    = slopeRaw.divide(60).clamp(0, 1).rename('Slope').unmask(0)
+    landCoverNorm = (ee.ImageCollection('ESA/WorldCover/v200')
+                     .filterBounds(EXPORT_REGION).first().select('Map')
+                     .subtract(10).divide(90).clamp(0, 1).rename('LandCover').unmask(0))
+    jrcOccurrence = ee.Image('JRC/GSW1_4/GlobalSurfaceWater').select('occurrence')
+    permWaterMask = jrcOccurrence.gte(80).unmask(0)
+    countryMask   = ee.Image.constant(1).clip(PAKISTAN_GEOM).unmask(0).rename('QA_InPakistan')
 
 # ── GEE functions — exact copy of 01a_gee_recent_update_export.js ─────────────
 def get_sar(start, end):
@@ -245,12 +256,19 @@ def main():
     print(f"Input weeks  : {[d.strftime('%Y-%m-%d') for d in week_starts]}")
     print(f"Forecast for : {latest_date.strftime('%Y-%m-%d')} + 7 days")
 
-    # ── Download TIFFs ────────────────────────────────────────────────────────
-    tiff_paths = []
+    # ── Download TIFFs (or use cached local TIFFs) ───────────────────────────
+    tiff_paths = [os.path.join(RAW_DIR, f"week_{i}.tif") for i in range(TEMPORAL_STEPS)]
+
+    if LOCAL_MODE:
+        missing = [p for p in tiff_paths if not os.path.exists(p)]
+        if missing:
+            raise FileNotFoundError(
+                "Local mode requires all four cached TIFFs. Missing: " + ", ".join(missing)
+            )
+        print("LOCAL MODE: using cached week_0..week_3.tif; Earth Engine will not be called.")
+
     for i, w_start in enumerate(week_starts):
-        fname   = f"week_{i}.tif"
-        out_path = os.path.join(RAW_DIR, fname)
-        tiff_paths.append(out_path)
+        out_path = tiff_paths[i]
         if not os.path.exists(out_path):
             print(f"  Downloading week {i+1} / {TEMPORAL_STEPS}  ({w_start.strftime('%Y-%m-%d')}) ...")
             comp = build_weekly_composite(w_start)

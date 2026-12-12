@@ -13,18 +13,18 @@ GT date window for W23:
   label_end = 2026-09-02 + labelWindow(7) = 2026-09-09
 """
 
-import os
-import ee, geemap
+from __future__ import annotations
+
+import os, sys
 import numpy as np
 import rasterio
 from rasterio.transform import from_bounds
 from rasterio.warp import reproject, Resampling
 
-try:
-    ee.Initialize(project='fyp-flood-model')
-    print("Earth Engine initialized.")
-except Exception as e:
-    print(f"EE Auth failed: {e}"); raise
+LOCAL_MODE = (
+    "--local" in sys.argv
+    or os.environ.get("LITTLELIFE_LOCAL_GT", "").strip().lower() in {"1", "true", "yes"}
+)
 
 # ── Config ────────────────────────────────────────────────────────────────────
 GT_START   = '2026-09-02'
@@ -47,44 +47,60 @@ except ImportError:
     INF_NPZ    = 'temp_processed/inference_data.npz' if os.path.exists('temp_processed/inference_data.npz') else 'data/processed/inference_data.npz'
     GT_TIF     = 'temp_processed/gt_w23.tif' if os.path.exists('temp_processed/gt_w23.tif') else 'data/processed/gt_w23.tif'
 
-# ── Build GT label (identical to getFloodLabel in JS) ────────────────────────
-PAKISTAN = (ee.FeatureCollection('USDOS/LSIB_SIMPLE/2017')
-            .filter(ee.Filter.eq('country_na', 'Pakistan'))
-            .geometry().simplify(maxError=1000))
-srtm          = ee.Image('USGS/SRTMGL1_003').select('elevation')
-slopeRaw      = ee.Terrain.slope(srtm)
-jrcOccurrence = ee.Image('JRC/GSW1_4/GlobalSurfaceWater').select('occurrence')
-permWaterMask = jrcOccurrence.gte(80).unmask(0)
+if not LOCAL_MODE:
+    import ee, geemap
 
-def build_flood_label(start, end):
-    s1Col    = (ee.ImageCollection('COPERNICUS/S1_GRD')
-                .filterBounds(PAKISTAN).filterDate(start, end)
-                .filter(ee.Filter.eq('instrumentMode', 'IW'))
-                .filter(ee.Filter.listContains('transmitterReceiverPolarisation', 'VV'))
-                .select('VV'))
-    hasS1    = s1Col.size().gt(0)
-    s1Img    = ee.Image(ee.Algorithms.If(hasS1, s1Col.median(), ee.Image.constant(-999).rename('VV')))
-    sarWater = ee.Image(ee.Algorithms.If(hasS1, s1Img.lt(-16), ee.Image.constant(0))).rename('sarWater')
-    jrcCol   = (ee.ImageCollection('JRC/GSW1_4/MonthlyHistory')
-                .filterBounds(PAKISTAN).filterDate(start, end)
-                .map(lambda img: img.select('water').eq(2)))
-    hasJRC   = jrcCol.size().gt(0)
-    jrcWater = ee.Image(ee.Algorithms.If(hasJRC, jrcCol.max(), ee.Image.constant(0))).rename('jrcWater')
-    rawFlood  = sarWater.Or(jrcWater)
-    anomalous = rawFlood.And(permWaterMask.Not())
-    filtered  = anomalous.And(slopeRaw.lt(15))
-    eroded    = filtered.focal_min(radius=1, kernelType='circle', units='pixels')
-    cleaned   = eroded.focal_max(radius=1,   kernelType='circle', units='pixels')
-    return cleaned.rename('FloodLabel_1w').toByte().unmask(0)
+    try:
+        ee.Initialize(project='fyp-flood-model')
+        print("Earth Engine initialized.")
+    except Exception as e:
+        print(f"EE Auth failed: {e}")
+        raise
 
-# ── Download GT once ──────────────────────────────────────────────────────────
-if not os.path.exists(GT_TIF):
-    print(f"Downloading GT FloodLabel ({GT_START} → {GT_END}) ...")
-    gt_img = build_flood_label(GT_START, GT_END)
-    geemap.download_ee_image(gt_img, filename=GT_TIF, scale=500,
-                              region=PAKISTAN.bounds(), crs='EPSG:4326')
+    # ── Build GT label (identical to getFloodLabel in JS) ─────────────────────
+    PAKISTAN = (ee.FeatureCollection('USDOS/LSIB_SIMPLE/2017')
+                .filter(ee.Filter.eq('country_na', 'Pakistan'))
+                .geometry().simplify(maxError=1000))
+    srtm          = ee.Image('USGS/SRTMGL1_003').select('elevation')
+    slopeRaw      = ee.Terrain.slope(srtm)
+    jrcOccurrence = ee.Image('JRC/GSW1_4/GlobalSurfaceWater').select('occurrence')
+    permWaterMask = jrcOccurrence.gte(80).unmask(0)
+
+    def build_flood_label(start, end):
+        s1Col    = (ee.ImageCollection('COPERNICUS/S1_GRD')
+                    .filterBounds(PAKISTAN).filterDate(start, end)
+                    .filter(ee.Filter.eq('instrumentMode', 'IW'))
+                    .filter(ee.Filter.listContains('transmitterReceiverPolarisation', 'VV'))
+                    .select('VV'))
+        hasS1    = s1Col.size().gt(0)
+        s1Img    = ee.Image(ee.Algorithms.If(hasS1, s1Col.median(), ee.Image.constant(-999).rename('VV')))
+        sarWater = ee.Image(ee.Algorithms.If(hasS1, s1Img.lt(-16), ee.Image.constant(0))).rename('sarWater')
+        jrcCol   = (ee.ImageCollection('JRC/GSW1_4/MonthlyHistory')
+                    .filterBounds(PAKISTAN).filterDate(start, end)
+                    .map(lambda img: img.select('water').eq(2)))
+        hasJRC   = jrcCol.size().gt(0)
+        jrcWater = ee.Image(ee.Algorithms.If(hasJRC, jrcCol.max(), ee.Image.constant(0))).rename('jrcWater')
+        rawFlood  = sarWater.Or(jrcWater)
+        anomalous = rawFlood.And(permWaterMask.Not())
+        filtered  = anomalous.And(slopeRaw.lt(15))
+        eroded    = filtered.focal_min(radius=1, kernelType='circle', units='pixels')
+        cleaned   = eroded.focal_max(radius=1,   kernelType='circle', units='pixels')
+        return cleaned.rename('FloodLabel_1w').toByte().unmask(0)
+
+    # ── Download GT once ──────────────────────────────────────────────────────
+    if not os.path.exists(GT_TIF):
+        print(f"Downloading GT FloodLabel ({GT_START} → {GT_END}) ...")
+        gt_img = build_flood_label(GT_START, GT_END)
+        geemap.download_ee_image(gt_img, filename=GT_TIF, scale=500,
+                                  region=PAKISTAN.bounds(), crs='EPSG:4326')
+    else:
+        print(f"Using cached GT raster: {GT_TIF}")
 else:
-    print(f"Using cached GT raster: {GT_TIF}")
+    if not os.path.exists(GT_TIF):
+        raise FileNotFoundError(
+            f"Local evaluation requires a cached GT raster. Missing: {GT_TIF}"
+        )
+    print(f"LOCAL MODE: using cached GT raster: {GT_TIF}; Earth Engine will not be called.")
 
 # ── Load data ─────────────────────────────────────────────────────────────────
 inf      = np.load(INF_NPZ, allow_pickle=True)

@@ -1,0 +1,86 @@
+flowchart TD
+    %% ============================================================
+    %% LittleLife Flood ML - FINAL training and evaluation pipeline
+    %% Corrected to match the code and the actual label timing.
+    %% ============================================================
+
+    classDef acquisition fill:#eff6ff,stroke:#3b82f6,stroke-width:1.5px,color:#1e3a8a;
+    classDef prep fill:#f0fdf4,stroke:#22c55e,stroke-width:1.5px,color:#14532d;
+    classDef migration fill:#faf5ff,stroke:#a855f7,stroke-width:1.5px,color:#581c87;
+    classDef train fill:#fef3c7,stroke:#f59e0b,stroke-width:2px,color:#78350f;
+    classDef eval fill:#e0f2fe,stroke:#0284c7,stroke-width:1.5px,color:#0c4a6e;
+    classDef caveat fill:#fff1f2,stroke:#f43f5e,stroke-width:2px,color:#881337;
+    classDef baseline fill:#f8fafc,stroke:#64748b,stroke-width:1.5px,color:#334155;
+
+    %% ============================================================
+    %% 1. DATA ACQUISITION - GOOGLE EARTH ENGINE
+    %% ============================================================
+    subgraph S1["1. Data Acquisition - Google Earth Engine"]
+        A1["Sentinel-1 S1_GRD<br/>IW mode, VV + VH<br/>3x3 focal median speckle filter"] --> B1["Weekly composite<br/>500 m, EPSG:4326"]
+        A2["CHIRPS daily rainfall<br/>7-day sum, 200 mm cap"] --> B1
+        A3["SRTM elevation + slope<br/>normalized"] --> B1
+        A4["ESA WorldCover<br/>land-cover normalized"] --> B1
+        A5["JRC permanent water<br/>occurrence >= 80%"] --> L1["FloodLabel_1w<br/>future window W+14 to W+21 days"]
+        A1 --> L1
+        L1 --> B1
+        B1 --> B2["11-band GeoTIFF<br/>6 features + label + 3 QA + country mask"]
+    end
+
+    %% ============================================================
+    %% 2. OFFLINE PREPROCESSING FOR TRAINING
+    %% ============================================================
+    subgraph S2["2. Training Preprocessing - Colab CPU"]
+        B2 --> P1["Read 11 bands<br/>fixed 128x128 patches"]
+        P1 --> P2["Patch filter<br/>QA >= 0.90 and PK coverage nominal >= 0.90"]
+        P2 --> P3["PASS 1<br/>compute per-band mean/std<br/>training years only"]
+        P3 --> P4["Save band_stats.json<br/>and patch_geo_index.json"]
+        P2 --> P5["PASS 2<br/>4-week sliding window<br/>features T=4, C=6, 128x128"]
+        P4 --> P5
+        P5 --> P6["Apply z-score<br/>outside Pakistan set to 0"]
+        P6 --> P7["Training shards<br/>shard_XXXXX.npz, 250 samples each"]
+        P6 --> N1["Label rule: file W stores W+2 label<br/>standard training reads window[-1]"]
+    end
+
+    %% ============================================================
+    %% 3. KAGGLE MIGRATION
+    %% ============================================================
+    subgraph S3["3. Kaggle Dataset Migration"]
+        P7 --> K1["Batch 60 shards<br/>robust copy, retry, .done markers"]
+        K1 --> K2["Kaggle datasets<br/>flood-final-v2 train/val/test + metadata"]
+    end
+
+    %% ============================================================
+    %% 4. TRAINING
+    %% ============================================================
+    subgraph S4["4. Training - Kaggle 2x Tesla T4"]
+        K2 --> T1["Sharded IterableDataset<br/>worker-partitioned, no shard duplication"]
+        T1 --> T2["ResNet-34 encoder<br/>ImageNet pretrained<br/>conv1 changed 3 to 6 channels"]
+        T2 --> T3["ConvLSTM bottleneck<br/>hidden = 256, T = 4"]
+        T3 --> T4["U-Net decoder<br/>skip connections + Dropout2d 0.25"]
+        T4 --> T5["Output logits<br/>B, 1, 128, 128"]
+        T5 --> T6["Loss: pure Dice<br/>Adam lr 1e-4, AMP, ReduceLROnPlateau"]
+        T6 --> T7["best.pt<br/>exported as final_model_v2.pkl"]
+        T2 --> BASE["Baseline comparison only<br/>ResNet-18 + 7 bands + BCE(pos_weight=9) + Dice<br/>P 51.80 / R 74.20 / IoU 44.90"]
+        T1 --> SPLIT["Temporal split<br/>Train 2016-2021 + 2024-2025<br/>Val 2023, Test 2022"]
+    end
+
+    %% ============================================================
+    %% 5. EVALUATION
+    %% ============================================================
+    subgraph S5["5. Evaluation"]
+        T7 --> E1["2022 blind holdout<br/>05_test_v2.ipynb"]
+        E1 --> E2["Threshold 0.5<br/>pixel TP / FP / FN / TN"]
+        E2 --> E3["Documented 2022 benchmark<br/>P 67.36 / R 83.65 / F1 74.62 / IoU 63.84"]
+        E3 --> E6["Main research benchmark<br/>timing-consistent with training"]
+    end
+
+    %% ============================================================
+    %% CLASS ASSIGNMENTS
+    %% ============================================================
+    class A1,A2,A3,A4,A5,B1,B2,L1 acquisition;
+    class P1,P2,P3,P4,P5,P6,P7 prep;
+    class K1,K2 migration;
+    class T1,T2,T3,T4,T5,T6,T7,SPLIT train;
+    class E1,E2,E3,E6 eval;
+    class N1 caveat;
+    class BASE baseline;
