@@ -1,1 +1,6 @@
-{"last_processed_date": "2026-09-02T00:00:00"}
+{
+  "last_processed_date": null,
+  "mode": "fixed_weeks",
+  "target_weeks": [],
+  "updated_at_utc": null
+}

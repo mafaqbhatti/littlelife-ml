@@ -1,55 +1,51 @@
 """
-upload.py  —  Send flood predictions to the LittleLife backend API
+upload.py — Send flood predictions to the LittleLife Go backend API
 ===================================================================
-Follows ML_INGESTION_GUIDE.md exactly:
+Follows littlelifego/ML_INGESTION_GUIDE.md:
   - POST /api/v1/internal/flood-predictions
   - X-Internal-Service-Key header
   - Max 500 tiles per batch, ~5 MB per batch
   - 0.25 s pause between batches
-  - Validates geometry (shapely make_valid, force_2d, closed rings)
+  - Validates geometry (shapely make_valid, force_2d, closed rings, WGS84 bounds)
   - Drops confidence < 0.01 (server skips them anyway)
   - Checks len(ingested) + skipped == len(tiles_sent) invariant
   - Stops on first error — does NOT auto-retry to avoid duplicates
 """
 
-import json, math, os, time
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import sys
+import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import requests
 from shapely import force_2d, make_valid, set_precision
 from shapely.geometry import mapping, shape
 
-# ── Config (from environment — never hardcode secrets) ────────────────────────
-try:
-    from config import (
-        INGESTION_ENDPOINT,
-        API_KEY as CFG_KEY,
-        DATA_PROCESSED_DIR,
-        MODEL_VERSION,
-        CONFIDENCE_FLOOR as MIN_CONFIDENCE,
-        MAX_TILES_PER_BATCH as MAX_TILES,
-        MAX_BODY_BYTES,
-        PAUSE_BETWEEN_BATCHES_SEC as PAUSE_SECONDS,
-        FORECAST_HORIZON_HOURS as FORECAST_HOURS,
-    )
-    URL = INGESTION_ENDPOINT
-    API_KEY = CFG_KEY or os.environ.get("LITTLELIFE_INGEST_KEY", "")
-    PRED_JSON = str(DATA_PROCESSED_DIR / "predictions.json")
-    if not os.path.exists(PRED_JSON) and os.path.exists("temp_processed/predictions.json"):
-        PRED_JSON = "temp_processed/predictions.json"
-except ImportError:
-    API_BASE       = os.environ.get("LITTLELIFE_API_BASE", "http://localhost:8080")
-    API_KEY        = os.environ.get("LITTLELIFE_INGEST_KEY", "")
-    URL            = f"{API_BASE}/api/v1/internal/flood-predictions"
-    MODEL_VERSION  = "convlstm-unet-v3"
-    MIN_CONFIDENCE = 0.01
-    MAX_TILES      = 500
-    MAX_BODY_BYTES = 5_000_000
-    PAUSE_SECONDS  = 0.25
-    FORECAST_HOURS = 48
-    PRED_JSON      = "data/processed/predictions.json" if os.path.exists("data/processed/predictions.json") else "temp_processed/predictions.json"
+_SRC_DIR = Path(__file__).resolve().parent
+if str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
 
-# ── Geometry cleaning (from ML_INGESTION_GUIDE.md reference client) ───────────
+from config import (  # noqa: E402
+    API_BASE_URL,
+    API_KEY as CFG_KEY,
+    CONFIDENCE_FLOOR as MIN_CONFIDENCE,
+    DATA_PROCESSED_DIR,
+    DRY_RUN_UPLOAD,
+    FORECAST_HORIZON_HOURS as FORECAST_HOURS,
+    INGESTION_ENDPOINT,
+    MAX_BODY_BYTES,
+    MAX_TILES_PER_BATCH as MAX_TILES,
+    MODEL_VERSION,
+    PAUSE_BETWEEN_BATCHES_SEC as PAUSE_SECONDS,
+)
+
+
 def polygons_of(geom):
     if geom is None or geom.is_empty:
         return
@@ -63,10 +59,11 @@ def polygons_of(geom):
         p = set_precision(force_2d(p), 1e-6)
         if p.geom_type == "Polygon" and not p.is_empty and p.is_valid and p.area > 0:
             minx, miny, maxx, maxy = p.bounds
-            if -180 <= minx <= 180 and -90 <= miny <= 90:
+            if -180 <= minx and maxx <= 180 and -90 <= miny and maxy <= 90:
                 yield p
 
-def clean(predictions):
+
+def clean(predictions: list[dict]) -> tuple[list[dict], dict[str, int]]:
     """
     predictions: list of {"boundary": geojson_dict, "confidence_score": float}
     Returns (api_tiles list, dropped counts dict)
@@ -99,7 +96,8 @@ def clean(predictions):
             tiles.append({"boundary": mapping(p), "confidence_score": round(float(conf), 6)})
     return tiles, dropped
 
-def batches(tiles):
+
+def batches(tiles: list[dict]):
     batch, size = [], 0
     for t in tiles:
         n = len(json.dumps(t))
@@ -111,43 +109,96 @@ def batches(tiles):
     if batch:
         yield batch
 
-def send_run(tiles, valid_from, valid_until):
-    if not API_KEY:
+
+def check_server_health(api_base: str) -> None:
+    for path in ("/readyz", "/healthz"):
+        try:
+            resp = requests.get(f"{api_base}{path}", timeout=10)
+            if resp.status_code == 200:
+                print(f"  Server {path}: {resp.json()}")
+                return
+            print(f"  Warning: {path} returned HTTP {resp.status_code}")
+        except Exception as exc:
+            print(f"  Warning: could not reach {api_base}{path}: {exc}")
+
+
+def send_run(
+    tiles: list[dict],
+    valid_from: str,
+    valid_until: str,
+    url: str,
+    api_key: str,
+) -> tuple[int, int]:
+    if not api_key:
         raise ValueError("LITTLELIFE_INGEST_KEY env var is not set.")
+
     session = requests.Session()
-    session.headers["X-Internal-Service-Key"] = API_KEY
+    session.headers["X-Internal-Service-Key"] = api_key
     session.headers["Content-Type"] = "application/json"
-    total_stored = total_skipped = 0
-    for i, batch in enumerate(batches(tiles), start=1):
+
+    total_stored = 0
+    total_skipped = 0
+    batch_list = list(batches(tiles))
+    for i, batch in enumerate(batch_list, start=1):
         body = {
             "model_version": MODEL_VERSION,
-            "valid_from":    valid_from,
-            "valid_until":   valid_until,
-            "tiles":         batch
+            "valid_from": valid_from,
+            "valid_until": valid_until,
+            "tiles": batch,
         }
-        resp = session.post(URL, json=body, timeout=60)
+        resp = session.post(url, json=body, timeout=60)
         if resp.status_code != 201:
-            raise RuntimeError(f"Batch {i} rejected: HTTP {resp.status_code}  {resp.text[:400]}")
+            raise RuntimeError(f"Batch {i}/{len(batch_list)} rejected: HTTP {resp.status_code} {resp.text[:400]}")
+
         out = resp.json()
         sent = len(batch)
-        stored  = len(out["ingested"])
+        stored = len(out["ingested"])
         skipped = out["skipped"]
         if stored + skipped != sent:
             raise RuntimeError(f"Batch {i}: invariant broken — sent {sent}, got {stored}+{skipped}")
         if skipped == sent:
-            raise RuntimeError(f"Batch {i}: server skipped ALL tiles — "
-                               "check confidence_score field name or values")
+            raise RuntimeError(
+                f"Batch {i}: server skipped ALL tiles — check confidence_score field name or values"
+            )
         if skipped:
-            print(f"  [batch {i}] WARNING: server skipped {skipped} tiles")
-        print(f"  [batch {i}] sent {sent:,}  stored {stored:,}  skipped {skipped}")
-        total_stored  += stored
+            print(f"  [batch {i}/{len(batch_list)}] WARNING: server skipped {skipped} tiles")
+        print(f"  [batch {i}/{len(batch_list)}] sent {sent:,}  stored {stored:,}  skipped {skipped}")
+        total_stored += stored
         total_skipped += skipped
-        time.sleep(PAUSE_SECONDS)
+        if i < len(batch_list):
+            time.sleep(PAUSE_SECONDS)
     return total_stored, total_skipped
 
-def main(forecast_start: datetime):
-    print(f"Loading predictions from {PRED_JSON} ...")
-    with open(PRED_JSON, "r") as f:
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Upload cleaned flood prediction polygons to LittleLife Go API.")
+    parser.add_argument(
+        "--predictions",
+        default=None,
+        help="Path to predictions.json (defaults to data/processed/predictions.json).",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        default=DRY_RUN_UPLOAD,
+        help="Validate, clean, and batch polygons without sending HTTP requests.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(forecast_start: datetime | None = None, argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    if forecast_start is None:
+        # Use current UTC time so live-tested forecasts are immediately active
+        # for the Go API and Agentic Orchestrator (valid_from <= now < valid_until).
+        forecast_start = datetime.now(timezone.utc)
+
+    pred_path = Path(args.predictions) if args.predictions else (DATA_PROCESSED_DIR / "predictions.json")
+    if not pred_path.exists() and Path("temp_processed/predictions.json").exists():
+        pred_path = Path("temp_processed/predictions.json")
+
+    print(f"Loading predictions from {pred_path} ...")
+    with open(pred_path, "r", encoding="utf-8") as f:
         raw_preds = json.load(f)
     print(f"  {len(raw_preds):,} raw polygons loaded.")
 
@@ -158,25 +209,36 @@ def main(forecast_start: datetime):
         print("No tiles to send. Exiting.")
         return
 
-    # validity window: forecast_start → forecast_start + 48 h  (RFC 3339 UTC)
+    # Risk tier breakdown for operational visibility
+    high = sum(1 for t in tiles if t["confidence_score"] >= 0.67)
+    med = sum(1 for t in tiles if 0.34 <= t["confidence_score"] < 0.67)
+    low = sum(1 for t in tiles if t["confidence_score"] < 0.34)
+    print(f"  Risk breakdown: high={high:,} (>=0.67), medium={med:,} (0.34-0.67), low={low:,} (<0.34)")
+
     fmt = "%Y-%m-%dT%H:%M:%SZ"
-    valid_from  = forecast_start.strftime(fmt)
+    valid_from = forecast_start.strftime(fmt)
     valid_until = (forecast_start + timedelta(hours=FORECAST_HOURS)).strftime(fmt)
-    print(f"  valid_from : {valid_from}")
-    print(f"  valid_until: {valid_until}")
+    print(f"  model_version: {MODEL_VERSION}")
+    print(f"  valid_from   : {valid_from}")
+    print(f"  valid_until  : {valid_until} (+{FORECAST_HOURS}h)")
 
-    # Quick healthcheck
-    try:
-        hc = requests.get(f"{API_BASE}/healthz", timeout=10)
-        print(f"  Server health: {hc.json()}")
-    except Exception as e:
-        print(f"  Warning: could not reach /healthz: {e}")
+    batch_list = list(batches(tiles))
+    print(f"  Planned batches: {len(batch_list)} (max {MAX_TILES} tiles / {MAX_BODY_BYTES:,} bytes)")
 
-    print(f"Uploading {len(tiles):,} tiles in batches of up to {MAX_TILES} ...")
-    stored, skipped = send_run(tiles, valid_from, valid_until)
+    if args.dry_run:
+        print("DRY RUN: validation and batching succeeded; skipping HTTP upload.")
+        return
+
+    api_base = os.environ.get("LITTLELIFE_API_BASE", API_BASE_URL).rstrip("/")
+    url = f"{api_base}/api/v1/internal/flood-predictions"
+    api_key = os.environ.get("LITTLELIFE_INGEST_KEY", CFG_KEY)
+
+    check_server_health(api_base)
+
+    print(f"Uploading {len(tiles):,} tiles to {url} ...")
+    stored, skipped = send_run(tiles, valid_from, valid_until, url=url, api_key=api_key)
     print(f"\nUpload complete.  Stored: {stored:,}   Skipped by server: {skipped}")
 
-if __name__ == "__main__":
-    # Called directly → use current time as forecast start
-    main(datetime.now(timezone.utc))
 
+if __name__ == "__main__":
+    main()
