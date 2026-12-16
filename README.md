@@ -1,221 +1,163 @@
-# LittleLife Flood Forecasting ML Service (`littlelife-ml`)
+# LittleLife ML — Spatiotemporal Flood Extent Forecasting for Pakistan
 
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.0+-ee4c2c.svg)](https://pytorch.org/)
-[![Google Earth Engine](https://img.shields.io/badge/Google%20Earth%20Engine-API-green.svg)](https://earthengine.google.com/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-ResNet34%20%2B%20ConvLSTM%20%2B%20U--Net-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![Google Earth Engine](https://img.shields.io/badge/Google%20Earth%20Engine-Headless%20Tiled%20Ingest-4285F4?logo=googleearth&logoColor=white)](https://earthengine.google.com/)
+[![Spatial Resolution](https://img.shields.io/badge/Coverage-Whole%20Pakistan%20%40%20500m-0F766E)](#multi-source-geospatial-inputs)
+[![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B.svg)](pyproject.toml)
 
-Autonomous Spatio-Temporal Flood Forecasting Pipeline for **LittleLife Disaster Response Platform**. This service processes multi-spectral satellite imagery and precipitation data over Pakistan, forecasts 7-day flood extents using deep spatio-temporal neural networks, polygonizes hazard zones, and streams predictions into the LittleLife backend API.
+**End-to-end satellite-to-API flood forecasting service** powering the **LittleLife Disaster Response Platform**. Built to operate through dense monsoon cloud cover, LittleLife fuses all-weather Sentinel-1 radar, CHIRPS precipitation, SRTM topography, and ESA land cover into weekly `500 m` spatiotemporal tensors, forecasts upcoming inundation extents with a **ResNet-34 + ConvLSTM + U-Net** network, and streams validated GeoJSON hazard zones into the LittleLife Go backend and Agentic Orchestrator.
+
+> **Headline Impact (Held-Out 2022 Record Pakistan Floods — 19,964 Test Samples):**
+> **84.06% Recall** · **70.13% Dice/F1** · **60.16% Precision** · **54.00% Overall IoU** (**+10.11 pp IoU** and **+9.86 pp Recall** over the ResNet-18 baseline configuration)
 
 ---
 
-## 1. Verified Model Performance (2022 Mega-Flood Blind Test)
+## System Architecture
 
-Evaluated on the historical 2022 Pakistan mega-flood blind test dataset (Week 23):
+![LittleLife End-to-End Pipeline Architecture](pipeline_architecture.png)
 
-| Metric | Baseline (ResNet-18) | **Production (ResNet-34 ConvLSTM U-Net)** | Improvement |
+```text
+Google Earth Engine (Sentinel-1 SAR · CHIRPS · SRTM · ESA WorldCover · JRC Water)
+        │  Headless tiled computePixels() -> 4 consecutive weekly composites (500 m, EPSG:4326)
+        ▼
+Preprocessing (src/preprocess.py)     -> QA-filtered 128x128 patches (~64x64 km), train-only z-score
+        │  Input Tensor: (B, T=4 weeks, C=6 channels, 128, 128)
+        ▼
+Inference (src/predict.py)            -> ResNet-34 Encoder -> ConvLSTM (256 ch) -> U-Net Decoder
+        │  0.5 threshold -> contiguous binary polygonization + per-polygon mean confidence
+        ▼
+Ingestion (src/upload.py)             -> Shapely validation -> 500-tile / 5 MB batches -> LittleLife Go API
+```
+
+---
+
+## Verified Evaluation Results
+
+### Primary Benchmark — Held-Out 2022 Pakistan Mega-Floods
+Evaluated on the unseen **2022 flood year** across **80 shards (`19,964` test samples; `6,744` flood-positive patches)** using a year-based split (**Train:** `2016–2021, 2024–2025` · **Val:** `2023` · **Test:** `2022`), trained on **2 × NVIDIA T4 GPUs (Kaggle)** with Mixed Precision (AMP), `DataParallel`, Adam (`lr=1e-4`), `ReduceLROnPlateau`, and pure Dice loss (`final_model_v2.pkl`).
+
+| Metric | ResNet-18 Baseline (V1) | **ResNet-34 + ConvLSTM + U-Net (V2)** | Absolute Gain |
 | :--- | :---: | :---: | :---: |
-| **Recall** | 76.12% | **83.65%** | **+7.53%** |
-| **Precision** | 61.20% | **67.36%** | **+6.16%** |
-| **IoU (Jaccard)** | 52.80% | **63.84%** | **+11.04%** |
-| **ROC-AUC** | 0.884 | **0.932** | **+0.048** |
+| **Recall** *(flood pixels caught)* | 74.20% | **84.06%** | **+9.86 pp** |
+| **Precision** *(warning exactness)* | 51.80% | **60.16%** | **+8.36 pp** |
+| **Dice / F1 Score** | 61.01% | **70.13%** | **+9.12 pp** |
+| **Overall IoU (Jaccard)** | 43.89% | **54.00%** | **+10.11 pp** |
+| **Mean Patch IoU** | 25.39% | **31.57%** | **+6.18 pp** |
+| **Evaluated Samples / Flood Patches** | 19,964 / 6,744 | **19,964 / 6,744** | — |
+
+<details>
+<summary><strong>Key V1 → V2 Configuration Changes & Scientific Scope Note</strong></summary>
+
+- **Data & Features:** Replaced coarse GPM IMERG (`~10 km`) with **CHIRPS (`~5.5 km`)**, removed blocky SMAP soil moisture (`7 → 6` channels), and tightened Pakistan country-coverage QA filtering (`0.50 → 0.90`).
+- **Architecture & Objective:** Upgraded to an **ImageNet-pretrained ResNet-34** encoder, doubled ConvLSTM hidden capacity (`128 → 256`), widened U-Net decoder channels (`256/128/64/32`) with `Dropout2d(0.25)`, and switched from weighted BCE+Dice to **Pure Dice Loss** to curb extreme class-imbalance over-prediction.
+- **Methodological Transparency:** Because V1 and V2 differ across inputs, capacity, loss, and preprocessing, the table compares two complete configurations rather than an isolated encoder ablation. Reference flood masks are algorithmically derived from Sentinel-1 VV (`< -16 dB`) + JRC Monthly History (excluding permanent water `>= 80%` and slopes `>= 15°`), not independently surveyed field maps.
+
+</details>
+
+### Operational Smoke Test — Out-of-Training 2026 Season (W19–W22 → W23)
+Exercised end-to-end on unseen **2026 monsoon weeks** (April-1 season numbering: `W19–W22`, Aug 5 – Sep 2, 2026) as a separate operational verification (kept distinct from the 2022 benchmark due to a documented 1-week target-alignment caveat):
+- **Logged Operational Run (`185` patches):** Precision `58.94%` · Recall `83.65%` · Dice/F1 `69.16%` · IoU `52.85%` · Accuracy `96.36%`.
 
 ---
 
-## 2. Neural Architecture
+## Engineering Highlights (Beyond the Notebook)
 
-```
-                                  SPATIO-TEMPORAL ENCODER-DECODER
- 
- Input: 4 Time Steps (T=4 weeks)
- Each Step: 6 Channels (128x128)
- [VV, VH, Rain, Elev, Slope, LandCover]
-                  │
-                  ▼
-   ┌──────────────────────────────┐
-   │    ResNet-34 Spatial Stem    │  <── Custom 6-channel input layer
-   └──────────────┬───────────────┘
-                  │  (Spatial feature pyramids: C1, L1, L2, L3, L4)
-                  ▼
-   ┌──────────────────────────────┐
-   │   ConvLSTM Temporal Module   │  <── Recurrent state over 4 weeks
-   └──────────────┬───────────────┘
-                  │  (Latent spatio-temporal feature representation)
-                  ▼
-   ┌──────────────────────────────┐
-   │        U-Net Decoder         │  <── Skip connections from encoder
-   └──────────────┬───────────────┘
-                  │
-                  ▼
- Output: 1-Week Ahead Flood Probability Mask (128x128 float in [0, 1])
-                  │
-                  ▼
- Post-Processing: 0.5 Thresholding + Shapely Polygonization (GeoJSON)
-```
+- **Headless Cloud-Native GEE Ingestion:** Downloads 11-band countrywide GeoTIFFs directly via `ee.data.computePixels()` + `rasterio` tiling (`src/gee_auth.py`) with atomic writes and exponential backoff—eliminating fragile `geemap`/`geedim`/Jupyter dependencies in production containers.
+- **Zero-Prompt Cloud Auth:** Supports `GEE_SERVICE_ACCOUNT_JSON` (raw or base64), `GEE_SERVICE_ACCOUNT_KEY_FILE`, and `GEE_CREDENTIALS_JSON` out of the box for AWS EC2, Docker, and GitHub Actions.
+- **Leakage-Free Geospatial Normalization:** Computes per-band z-score statistics strictly on training years (`configs/band_stats.json`) and neutralizes outside-Pakistan pixels to `0.0` post-normalization so border artifacts cannot trigger false floods.
+- **Compact Vector Output for Live Maps:** Traces contiguous binary flood extents (`4-connectivity`) with true **per-polygon mean probability**, reducing raw map payloads from `112,169` pixel fragments to `~741` validated GeoJSON polygons (`2` HTTP batches).
+- **Fail-Safe Backend Ingestion:** Enforces `shapely` `make_valid`/`force_2d`/WGS84 bounds checks, `0.01` confidence floor, `500`-tile / `5 MB` batching, response-count invariants (`len(ingested) + skipped == sent`), and no blind retries to prevent duplicate hazard zones.
 
 ---
 
-## 3. Repository Structure
+## Multi-Source Geospatial Inputs
 
-```
-littlelife-ml/
-├── configs/                       # Normalization stats, patch grids, and watermarks
-│   ├── band_stats.json            # Z-score normalization parameters per band
-│   ├── patch_geo_index.json       # Pakistan gridded patch bounding boxes (EPSG:4326)
-│   └── last_processed_s1_date.json# Timestamp of last ingested Sentinel-1 pass
-│
-├── models/                        # Serialized model weights (tracked via Git LFS)
-│   └── final_model_v2.pkl         # Production ResNet-34 ConvLSTM U-Net checkpoint
-│
-├── src/                           # Production ML Execution Pipeline
-│   ├── __init__.py
-│   ├── config.py                  # Dynamic path resolver & environment loader
-│   ├── model.py                   # PyTorch model architecture definitions
-│   ├── preprocess.py              # GEE patch downloader & z-score normalizer
-│   ├── predict.py                 # Batch inference, thresholding & polygonizer
-│   ├── upload.py                  # Ingestion client for LittleLife Go API
-│   ├── trigger.py                 # Automated GEE Sentinel-1 listener & runner
-│   └── evaluate.py                # Metric validation on blind ground truth
-│
-├── gee/                           # Google Earth Engine JavaScript Scripts
-│   ├── gee_pakistan_visualizer.js # GEE web interactive visualizer
-│   ├── 01_gee_full_export.js      # Full training dataset acquisition export
-│   └── 01a_gee_recent_update_export.js # Operational incremental export
-│
-├── notebooks/                     # Research & Training Experimentation
-│   ├── architectures/             # Evolution from 2D U-Net to ResNet-34 ConvLSTM
-│   ├── training/                  # End-to-end data preparation & training
-│   └── analysis/                  # Checkpoint conversions and graph generation
-│
-├── docs/                          # Presentations, Technical Reports & Diagrams
-│   ├── presentations/             # Final presentation PowerPoint decks & scripts
-│   ├── diagrams/                  # Pipeline flowcharts & interactive viewers
-│   └── reports/                   # Technical report docs, benchmark numbers & figures
-│
-├── data/                          # Local scratch space (Ignored by Git)
-│   ├── raw/                       # Cached raw multi-band GeoTIFFs
-│   └── processed/                 # Prepared .npz patch batches & predictions.json
-│
-├── .gitattributes                 # Git Large File Storage (LFS) rules for weights
-├── .gitignore                     # Production exclusions (secrets, data, caches)
-├── pyproject.toml                 # Modern package configuration
-└── requirements.txt               # Pinned dependencies
-```
+| Channel | Source | Native Res. | Role in Flood Forecasting |
+| :--- | :--- | :---: | :--- |
+| `VV` | Sentinel-1 GRD (IW, `3×3` focal median) | ~10 m | Cloud-penetrating radar backscatter sensitive to open water |
+| `VH` | Sentinel-1 GRD (IW, `3×3` focal median) | ~10 m | Cross-polarized backscatter capturing flooded vegetation & surface roughness |
+| `Rainfall` | UCSB-CHG CHIRPS Daily (weekly sum) | ~5.5 km | Primary hydrological trigger (`200 mm` normalized weekly cap) |
+| `Elevation` | USGS SRTM DEM (`8,611 m` norm) | ~30 m | Basin topography where floodwater accumulates |
+| `Slope` | SRTM Terrain Slope (`60°` norm) | ~30 m | Separates flat floodplains from fast-draining mountain terrain |
+| `LandCover` | ESA WorldCover v200 | ~10 m | Surface infiltration, urban impermeability, and cropland context |
+
+<p align="center">
+  <img src="study_area_map.png" alt="Pakistan Study Area and 128x128 Patch Grid" width="680" />
+</p>
 
 ---
 
-## 4. Getting Started
+## Quick Start
 
-### 4.1 Prerequisites
-* Python 3.10 or higher
-* Git and [Git LFS](https://git-lfs.github.com/) installed
-* Google Earth Engine (GEE) verified developer account
-
-### 4.2 Installation
+### 1. Clone (with Git LFS for Model Weights) & Install
 ```bash
-# 1. Clone the repository with Git LFS enabled
-git clone https://github.com/your-org/littlelife-ml.git
+git clone https://github.com/mafaqbhatti/littlelife-ml.git
 cd littlelife-ml
-git lfs install
-git lfs pull
+git lfs install && git lfs pull   # Fetches models/final_model_v2.pkl (~124 MB)
 
-# 2. Create and activate a virtual environment
 python -m venv .venv
-# On Windows:
-.venv\Scripts\activate
-# On Linux/macOS:
-source .venv/bin/activate
+source .venv/bin/activate         # Windows: .venv\Scripts\Activate.ps1
 
-# 3. Install dependencies
+# Lean CPU install for cloud/server inference
+pip install --index-url https://download.pytorch.org/whl/cpu torch torchvision
 pip install -r requirements.txt
 ```
 
-### 4.3 Google Earth Engine (GEE) Authentication
+### 2. Configure Credentials & Environment
 ```bash
-earthengine authenticate
+export GEE_PROJECT="fyp-flood-model"
+# Cloud auth: set GEE_SERVICE_ACCOUNT_KEY_FILE, GEE_SERVICE_ACCOUNT_JSON, or GEE_CREDENTIALS_JSON
+# Local dev:  run `earthengine authenticate` once
+
+export LITTLELIFE_API_BASE="https://your-littlelife-go-api"
+export LITTLELIFE_INGEST_KEY="your-ml-service-api-key"
 ```
-Ensure your GEE project is configured in `src/preprocess.py` and `src/trigger.py` (`ee.Initialize(project='your-project-id')`).
 
----
+### 3. Run the Automated Pipeline
+Week numbering starts **April 1 (`W01`)** matching the GEE export scripts (`gee/01_gee_full_export.js`).
 
-## 5. Running the Pipeline
-
-### Option A: Fully Automated Trigger
-Listens for new Sentinel-1 SAR acquisition passes over Pakistan, downloads updates, runs inference, and uploads predictions:
 ```bash
+# Dry-run end-to-end (downloads 2026 W19–W22 live from GEE -> Preprocess -> Predict -> Validate Upload)
+python src/trigger.py --dry-run
+
+# Full production upload (W19–W22 live test mode by default)
 python src/trigger.py
-```
 
-### Option B: Step-by-Step Execution
-```bash
-# Step 1: Preprocess raw imagery into normalized patches
-python src/preprocess.py
+# Switch to live Sentinel-1 polling mode
+LITTLELIFE_PIPELINE_MODE=live python src/trigger.py
 
-# Step 2: Run inference & polygonize flood zones
-python src/predict.py
-
-# Step 3: Stream predictions to LittleLife backend API
-export LITTLELIFE_API_BASE="http://localhost:8080"
-export LITTLELIFE_INGEST_KEY="your-internal-service-key"
-python src/upload.py
-```
-
-### Option C: Evaluation on Historical Week 23 Ground Truth
-```bash
+# Evaluate predicted binary masks against W23 ground truth
 python src/evaluate.py
 ```
 
 ---
 
-## 6. Backend API Ingestion Contract
+## Repository Structure
 
-The upload client (`src/upload.py`) streams predictions to the Go backend via:
-* **Endpoint:** `POST /api/v1/internal/flood-predictions`
-* **Header:** `X-Internal-Service-Key: <secret>`
-* **Payload:**
-```json
-{
-  "model_version": "convlstm-unet-v3",
-  "valid_from": "2026-09-02T00:00:00Z",
-  "valid_until": "2026-09-04T00:00:00Z",
-  "tiles": [
-    {
-      "boundary": {
-        "type": "Polygon",
-        "coordinates": [[[68.12, 27.34], [68.15, 27.34], [68.15, 27.38], [68.12, 27.38], [68.12, 27.34]]]
-      },
-      "confidence_score": 0.8421
-    }
-  ]
-}
+```text
+littlelife-ml/
+├── src/
+│   ├── config.py          # Dynamic paths, April-1 week calendar, env configuration
+│   ├── gee_auth.py        # Headless cloud GEE auth & tiled computePixels downloader
+│   ├── model.py           # ResNet-34 + ConvLSTM + U-Net PyTorch architecture
+│   ├── preprocess.py      # 4-week GEE composite download, QA filtering & z-score tensor builder
+│   ├── predict.py         # Batch inference, thresholding & contiguous GeoJSON polygonizer
+│   ├── upload.py          # Validated, batched ingestion client for LittleLife Go API
+│   ├── trigger.py         # End-to-end pipeline orchestrator (fixed_weeks & live S1 modes)
+│   └── evaluate.py        # Patch-level Precision / Recall / Dice / IoU validator
+├── configs/               # Train-only band_stats.json, patch_geo_index.json, watermark
+├── gee/                   # Google Earth Engine dataset export scripts (2016–2026)
+├── models/                # Trained checkpoint final_model_v2.pkl (Git LFS)
+├── notebooks/             # Architecture ablations, Kaggle training & evaluation notebooks
+└── docs/                  # Engineering guides, architecture diagrams & technical reports
 ```
 
 ---
 
-## 7. How to Push This Repository to GitHub
+## Authors & Research Context
 
-When creating your standalone `littlelife-ml` GitHub repository:
+Developed at the **Department of Computer Science, COMSATS University Islamabad** as part of the **LittleLife** disaster-response platform:  
+**Qasim Malik · Umar Nauman · M. Afaq Bhatti · Abdullah Tanveer · Abdul Moiz Usman**
 
-```bash
-cd "d:\littlelife-60%\littlelife-ml"
-
-# 1. Initialize Git repository
-git init
-
-# 2. Configure Git LFS (crucial for final_model_v2.pkl which is 123MB)
-git lfs install
-git lfs track "models/*.pkl"
-git add .gitattributes
-
-# 3. Verify secrets are ignored (kaggle.json must NOT be staged)
-git status
-
-# 4. Commit all structured code and documentation
-git add .
-git commit -m "feat: restructure littlelife-ml as production MLOps repository"
-
-# 5. Link to your new GitHub repository and push
-git branch -M main
-git remote add origin https://github.com/<your-username>/littlelife-ml.git
-git push -u origin main
-```
+For full platform integration (ML → Go Core → PostGIS → Agentic Orchestrator), see [docs/Autonomous_Pipeline_with_Agentic.md](docs/Autonomous_Pipeline_with_Agentic.md) and [docs/LittleLife_ML_End_to_End_Guide.md](docs/LittleLife_ML_End_to_End_Guide.md).
