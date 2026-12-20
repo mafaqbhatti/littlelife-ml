@@ -4,6 +4,7 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-ResNet34%20%2B%20ConvLSTM%20%2B%20U--Net-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![Google Earth Engine](https://img.shields.io/badge/Google%20Earth%20Engine-Headless%20Tiled%20Ingest-4285F4?logo=googleearth&logoColor=white)](https://earthengine.google.com/)
 [![Spatial Resolution](https://img.shields.io/badge/Coverage-Whole%20Pakistan%20%40%20500m-0F766E)](#multi-source-geospatial-inputs)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25273396.svg)](https://zenodo.org/records/25273396)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B.svg)](pyproject.toml)
 
 **End-to-end satellite-to-API flood forecasting service** powering the **LittleLife Disaster Response Platform**. Built to operate through dense monsoon cloud cover, LittleLife fuses all-weather Sentinel-1 radar, CHIRPS precipitation, SRTM topography, and ESA land cover into weekly `500 m` spatiotemporal tensors, forecasts upcoming inundation extents with a **ResNet-34 + ConvLSTM + U-Net** network, and streams validated GeoJSON hazard zones into the LittleLife Go backend and Agentic Orchestrator.
@@ -155,9 +156,9 @@ littlelife-ml/
 
 ---
 
-## Authors & Research Context
+## Publication
 
-Developed at the **Department of Computer Science, COMSATS University Islamabad** as part of the **LittleLife** disaster-response platform:  
-**Qasim Malik · Umar Nauman · M. Afaq Bhatti · Abdullah Tanveer · Abdul Moiz Usman**
+- **[Spatiotemporal Deep Learning for Weekly Flood Extent Forecasting in Pakistan: Evaluation on the Record 2022 Floods](https://zenodo.org/records/25273396)**  
+  M. A. Bhatti, Q. Malik, U. Nauman, A. Tanveer, A. M. Usman. *Zenodo*, 2026. DOI: [`10.5281/zenodo.25273396`](https://doi.org/10.5281/zenodo.25273396)
 
-For full platform integration (ML → Go Core → PostGIS → Agentic Orchestrator), see [docs/Autonomous_Pipeline_with_Agentic.md](docs/Autonomous_Pipeline_with_Agentic.md) and [docs/LittleLife_ML_End_to_End_Guide.md](docs/LittleLife_ML_End_to_End_Guide.md).
+Developed at the **Department of Computer Science, COMSATS University Islamabad** as part of the **LittleLife** disaster-response platform. For full platform integration (ML → Go Core → PostGIS → Agentic Orchestrator), see [docs/Autonomous_Pipeline_with_Agentic.md](docs/Autonomous_Pipeline_with_Agentic.md) and [docs/LittleLife_ML_End_to_End_Guide.md](docs/LittleLife_ML_End_to_End_Guide.md).
