@@ -9,6 +9,10 @@
 
 **End-to-end satellite-to-API flood forecasting service** powering the **LittleLife Disaster Response Platform**. Built to operate through dense monsoon cloud cover, LittleLife fuses all-weather Sentinel-1 radar, CHIRPS precipitation, SRTM topography, and ESA land cover into weekly `500 m` spatiotemporal tensors, forecasts upcoming inundation extents with a **ResNet-34 + ConvLSTM + U-Net** network, and streams validated GeoJSON hazard zones into the LittleLife Go backend and Agentic Orchestrator.
 
+<p align="center">
+  <img src="docs/littlelife-ml-demo.gif" alt="LittleLife ML — End-to-End Spatiotemporal Flood Forecasting Demo" width="100%" />
+</p>
+
 > **Headline Impact (Held-Out 2022 Record Pakistan Floods — 19,964 Test Samples):**
 > **84.06% Recall** · **70.13% Dice/F1** · **60.16% Precision** · **54.00% Overall IoU** (**+10.11 pp IoU** and **+9.86 pp Recall** over the ResNet-18 baseline configuration)
 
